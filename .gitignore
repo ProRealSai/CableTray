@@ -1,0 +1,35 @@
+# ── 构建产物 ──────────────────────────────────────────────
+bin/
+obj/
+artifacts/
+publish/
+
+# ── Visual Studio / Rider ────────────────────────────────
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# ── 测试与覆盖率 ─────────────────────────────────────────
+TestResults/
+*.trx
+*.coverage
+coverage*.xml
+
+# ── 运行时产物 ───────────────────────────────────────────
+*.log
+*.tmp
+*.bak
+smoke.txt
+*.png.tmp
+
+# 应用自检会把截图写到输出目录，源码目录里偶尔手动另存的那几张不算
+src/CableTray.App/bin/
+src/CableTray.App/obj/
+
+# ── 系统文件 ─────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini

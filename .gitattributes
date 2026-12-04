@@ -1,0 +1,10 @@
+# 统一换行处理：文本按平台默认（Windows 检出为 CRLF），二进制原样保留
+* text=auto
+
+*.png binary
+*.jpg binary
+*.xlsx binary
+*.xls binary
+*.db binary
+*.ttf binary
+*.zip binary

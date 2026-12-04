@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CableTray.App/CableTray.App.csproj" />
+    <Project Path="src/CableTray.Calculation/CableTray.Calculation.csproj" />
+    <Project Path="src/CableTray.Data/CableTray.Data.csproj" />
+    <Project Path="src/CableTray.Domain/CableTray.Domain.csproj" />
+    <Project Path="src/CableTray.Rendering/CableTray.Rendering.csproj" />
+    <Project Path="src/CableTray.Reporting/CableTray.Reporting.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CableTray.App.Tests/CableTray.App.Tests.csproj" />
+    <Project Path="tests/CableTray.Calculation.Tests/CableTray.Calculation.Tests.csproj" />
+    <Project Path="tests/CableTray.Data.Tests/CableTray.Data.Tests.csproj" />
+    <Project Path="tests/CableTray.Reporting.Tests/CableTray.Reporting.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Acceptance/Acceptance.csproj" />
+    <Project Path="tools/Preview/Preview.csproj" />
+    <Project Path="tools/Sandbox/Sandbox.csproj" />
+  </Folder>
+</Solution>
