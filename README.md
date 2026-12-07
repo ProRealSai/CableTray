@@ -140,7 +140,7 @@ tools/
 docs/                     界面截图与验收报告
 ```
 
-打包脚本在仓库**外面**，与仓库同级：`Desktop\CableTray\installer\`（Inno 脚本、发布文案、`output\` 里的安装包）。这样仓库里只放源码，换一台机器打包时不需要拉历史产物。
+打包脚本在仓库**外面**，与仓库同级：`..\installer\`（Inno 脚本、发布文案、`output\` 里的安装包）。这样仓库里只放源码，换一台机器打包时不需要拉历史产物。
 
 依赖：`CommunityToolkit.Mvvm`、`SkiaSharp`、`ClosedXML`、`Microsoft.EntityFrameworkCore.Sqlite`。
 
