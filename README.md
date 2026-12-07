@@ -108,7 +108,7 @@ dotnet run --project src/CableTray.App -c Release -- --smoke   # 界面自检，
 
 `--smoke` 会打开真实窗口跑一遍关键路径（换系列、换芯数、切自定义、存盘往返、批量粘贴、计算书），把每步结果写成一行文本并渲染截图。它是改界面后的第一道回归，比点一遍界面快。
 
-打安装包见 [installer/README.md](installer/README.md)，一条 `installer\build-setup.bat` 就能出 exe。
+打安装包用 `installer\build-setup.bat`（与源码仓库同级，见其中 README）：发布 + Inno Setup 编译一次跑完，产物在 `installer\output\`。
 
 ## 数据放在哪
 
@@ -137,9 +137,10 @@ tools/
   Acceptance/             端到端验收：从空库开始按真实使用顺序走一遍
   Preview/                渲染基线截图对比
   Sandbox/                算法手工试验台
-installer/                Inno Setup 打包脚本与发布文案
 docs/                     界面截图与验收报告
 ```
+
+打包脚本在仓库**外面**，与仓库同级：`Desktop\CableTray\installer\`（Inno 脚本、发布文案、`output\` 里的安装包）。这样仓库里只放源码，换一台机器打包时不需要拉历史产物。
 
 依赖：`CommunityToolkit.Mvvm`、`SkiaSharp`、`ClosedXML`、`Microsoft.EntityFrameworkCore.Sqlite`。
 
