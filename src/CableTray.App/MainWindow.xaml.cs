@@ -62,6 +62,100 @@ public partial class MainWindow : Window
 
     private void OnResetViewClick(object sender, RoutedEventArgs e) => Preview.ResetView();
 
+    /// <summary>
+    /// 加一行之后把它送到眼前。只加行不滚动，长清单里的表现就是「点了按钮什么都没发生」，
+    /// 用户会连点几下，一次多出好几条垃圾行。
+    /// </summary>
+    private void OnAddRowClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+
+        // 加行在这里做，不挂在 Command 上：Button 先发 Click 再执行 Command，
+        // 挂 Command 的话这里拿到的还是旧的最后一行，滚动和聚焦会落偏。
+        vm.AddRowCommand.Execute(null);
+        if (vm.Rows.Count == 0) return;
+
+        var row = vm.Rows[^1];
+        CableList.ScrollIntoView(row);
+
+        // 滚动是在下一轮布局才生效的，行容器这时候还没生成，必须等布局跑完再找格子。
+        // 表格是 SelectionUnit=Cell，给 SelectedItem 赋值会直接抛异常，所以只动 CurrentCell。
+        // 落到「型号」列（第 4 列）：这里挑完型号，整行结构就定下来了。
+        Dispatcher.BeginInvoke(() =>
+        {
+            CableList.UpdateLayout();
+            CableList.CurrentCell = new DataGridCellInfo(row, CableList.Columns[3]);
+            FocusCell(CableList.Columns[3], row);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// 离开数量格子时收口非法输入。输入过程中已经标红给过提示，
+    /// 这里把框里的内容恢复成最后一次有效值，避免「框空着、存档却是 12」。
+    /// </summary>
+    private void OnQuantityCellLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CableRowViewModel row }) row.CommitQuantityText();
+    }
+
+    /// <summary>离开外径格子时同理：手打的非数字退回当前有效值，别让框里的字和算的值长期对不上。</summary>
+    private void OnDiameterCellLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CableRowViewModel row }) row.CommitDiameterText();
+    }
+
+    /// <summary>
+    /// 把焦点所在格子的绑定写回 View-Model。
+    ///
+    /// Ctrl+S、点「导出计算书」都不会让当前格子失焦，而型号、外径这两格是 LostFocus 提交的——
+    /// 不补这一步，刚敲进去的型号就存不进工程、也进不了计算书。
+    /// </summary>
+    private static void CommitFocusedCell()
+    {
+        if (System.Windows.Input.Keyboard.FocusedElement is TextBox box &&
+            box.GetBindingExpression(TextBox.TextProperty) is { } expression)
+        {
+            expression.UpdateSource();
+        }
+    }
+
+    /// <summary>
+    /// 型号下拉选中后写回。
+    ///
+    /// Selector.SelectedItem 在代码路径上用 SetCurrentValue 赋值，不会把值推回绑定源，
+    /// 光靠 TwoWay 双向绑定会出现「列表里明明换了、行里型号没变」。这里补上这个方向：
+    /// 绑定继续负责 ViewModel → 界面（换系列、换芯数后重新对齐选中项）。
+    /// </summary>
+    private void OnModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox { DataContext: CableRowViewModel row } box) return;
+        if (box.SelectedItem is not string picked || picked == row.ModelChoice) return;
+
+        row.ModelChoice = picked;
+    }
+
+    /// <summary>把键盘焦点落到某行某列的那个输入控件上，省用户一次点击。</summary>
+    private void FocusCell(DataGridColumn column, CableRowViewModel row)
+    {
+        if (CableList.ItemContainerGenerator.ContainerFromItem(row) is not DataGridRow container) return;
+        if (column.GetCellContent(container) is not { } content) return;
+
+        var target = content as Control ?? FindFocusable(content);
+        target?.Focus();
+    }
+
+    private static Control? FindFocusable(DependencyObject root)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is Control control && control.Focusable) return control;
+            if (FindFocusable(child) is { } found) return found;
+        }
+
+        return null;
+    }
+
     /// <summary>清空整个清单。没有撤销，所以先问一句。</summary>
     private void OnClearRowsClick(object sender, RoutedEventArgs e)
     {
@@ -85,7 +179,35 @@ public partial class MainWindow : Window
 
     // ── 工程存档 ──────────────────────────────────────────────────
 
-    private void OnOpenProjectClick(object sender, RoutedEventArgs e)
+    private void OnOpenProjectClick(object sender, RoutedEventArgs e) => OpenProject();
+
+    /// <summary>
+    /// Ctrl+S / Ctrl+O。保存前会先把光标所在的格子写回（见 <see cref="CommitFocusedCell"/>），
+    /// 所以「敲到一半直接按 Ctrl+S」也能存下刚才那个型号。
+    /// </summary>
+    protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+        {
+            if (e.Key == System.Windows.Input.Key.S)
+            {
+                SaveProjectAs(saveAs: false);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == System.Windows.Input.Key.O)
+            {
+                OpenProject();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        base.OnPreviewKeyDown(e);
+    }
+
+    private void OpenProject()
     {
         if (DataContext is not MainViewModel vm) return;
 
@@ -98,16 +220,29 @@ public partial class MainWindow : Window
         };
 
         if (dialog.ShowDialog(this) != true) return;
+        LoadProjectFile(dialog.FileName);
+    }
 
-        if (!ProjectFile.TryLoad(dialog.FileName, out var document, out var error) || document is null)
+    /// <summary>
+    /// 双击 .ctproj、或把工程文件拖到 exe 上时走这里。失败就照常弹出原因，
+    /// 让「文件坏了」和「什么都没发生」区分得开。
+    /// </summary>
+    public void LoadProjectFromShell(string path) => LoadProjectFile(path);
+
+    private bool LoadProjectFile(string path)
+    {
+        if (DataContext is not MainViewModel vm) return false;
+
+        if (!ProjectFile.TryLoad(path, out var document, out var error) || document is null)
         {
             MessageBox.Show(this, error ?? "工程文件无法读取。", "打开工程",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
-        vm.LoadProject(document, dialog.FileName);
+        vm.LoadProject(document, path);
         Preview.ResetView();
+        return true;
     }
 
     private void OnSaveProjectClick(object sender, RoutedEventArgs e) => SaveProjectAs(saveAs: false);
@@ -117,6 +252,12 @@ public partial class MainWindow : Window
     private bool SaveProjectAs(bool saveAs)
     {
         if (DataContext is not MainViewModel vm) return false;
+
+        // 光标还在格子里时先把它写回：型号是 LostFocus 提交的，不然刚改的型号存不进去
+        CommitFocusedCell();
+
+        // Ctrl+S 不会让数量格子失焦，先把没提交的输入收口，免得存档和界面不一致
+        int fixedRows = vm.CommitQuantityInputs();
 
         string? path = vm.ProjectPath;
 
@@ -139,6 +280,10 @@ public partial class MainWindow : Window
         {
             ProjectFile.Save(path, vm.ToDocument());
             vm.MarkSaved(path);
+
+            if (fixedRows > 0)
+                vm.StatusText += $"；{fixedRows} 行输入无效（数量或外径），已按上一次有效值记录";
+
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -154,6 +299,10 @@ public partial class MainWindow : Window
     private void OnExportReportClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
+
+        // 导出前同理：正在编辑的型号/数量要先落进 View-Model，否则计算书用的是旧值
+        CommitFocusedCell();
+        vm.CommitQuantityInputs();
 
         var report = vm.BuildReport();
         if (report is null)

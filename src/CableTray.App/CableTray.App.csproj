@@ -19,6 +19,19 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\appicon.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <AssemblyName>CableTray</AssemblyName>
+    <RootNamespace>CableTray.App</RootNamespace>
+    <Product>电缆槽满槽率计算</Product>
+    <Description>按电缆库的结构计算桥架 / 线槽的满槽率与排列</Description>
+    <Authors>ZhouSai</Authors>
+    <Copyright>Copyright © 2026 ZhouSai</Copyright>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 窗口与任务栏图标：随程序一起编译进资源，安装后不必依赖外部文件 -->
+    <Resource Include="Assets\appicon.ico" />
+  </ItemGroup>
 
 </Project>

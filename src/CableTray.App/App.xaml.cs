@@ -31,8 +31,17 @@ public partial class App : Application
             return;
         }
 
-        new MainWindow().Show();
+        var window = new MainWindow();
+        window.Show();
+
+        // 双击 .ctproj（安装包里注册了文件关联）、或把工程文件拖到 exe 上时，启动就打开它。
+        // 先 Show 再载入：文件坏了要弹原因，这会儿得有主窗口可依，提示框才不会跑到别处。
+        if (e.Args.FirstOrDefault(IsProjectFile) is { } path)
+            window.LoadProjectFromShell(path);
     }
+
+    private static bool IsProjectFile(string arg)
+        => arg.EndsWith(ProjectFile.Extension, StringComparison.OrdinalIgnoreCase) && File.Exists(arg);
 
     /// <summary>
     /// 无人值守自检。数据库指向临时文件，不会碰到用户的真实电缆库。
@@ -88,7 +97,7 @@ public partial class App : Application
             var all = library.GetAll();
             sb.AppendLine($"LIB|{all.Count}|{all.Count(s => s.Kind == CableKind.Cable)}|{all.Count(s => s.Kind == CableKind.Wire)}");
             sb.AppendLine($"KINDS|{vm.Rows[0].Kind}|{vm.Rows[2].Kind}|" +
-                          $"{vm.Rows[0].SectionOptions.Count}|{library.GetOptions(CableKind.Wire).Count}");
+                          $"{vm.Rows[0].ModelOptions.Count}|{library.GetOptions(CableKind.Wire).Count}");
 
             // 只填外宽外高，不选任何标准：判定应跟随输入的百分比
             vm.LimitPercent = 30;
@@ -106,24 +115,24 @@ public partial class App : Application
             var parsed = new CableExcelImporter().Read(tempXlsx, all.Select(s => s.Model).ToList());
             sb.AppendLine($"EXCEL|{parsed.ScannedRows}|{parsed.ValidRows.Count}|{parsed.ErrorCount}|{parsed.WarningCount}");
 
-            // 结构化录入：换系列，型号与外径跟着重生成
+            // 结构化录入：换系列，芯数与型号跟着重筛
             var pickRow = vm.Rows[1];                      // 初始 YJV-4×25
             pickRow.FamilyName = "VV";
-            sb.AppendLine($"STRUCT|{pickRow.Model}|{pickRow.CoreCount}|{pickRow.SectionText}|" +
+            sb.AppendLine($"STRUCT|{pickRow.Model}|{pickRow.CoreCount}|" +
                           $"{pickRow.OuterDiameter:F1}");
             pickRow.FamilyName = "YJV";
             sb.AppendLine($"AFTERSTRUCT|{vm.AreaPercentText}|{vm.VerdictText}|{pickRow.Model}");
 
-            // ── 结构联动：芯数、截面、中性芯各自独立，3+1 不会被改成等芯 ──
+            // ── 结构联动：芯数、型号互相收口，3+1 不会被改成等芯 ──
             var link = vm.Rows[0];                         // 初始 YJV-4×50
             link.CoreCount = 3;                            // 同系列同截面 → YJV-3×50
-            string byCores = $"{link.Model}|{link.SectionText}|{link.NeutralText}";
-            link.NeutralCores = 1;                         // → YJV-3×50+1×25
-            string byNeutral = $"{link.Model}|{link.NeutralText}";
-            link.SectionText = "95";                       // → YJV-3×95+1×50，中性芯按主芯重推
-            string bySection = $"{link.Model}|{link.NeutralText}";
-            link.CoreCount = 4;                            // → YJV-4×95+1×50，改芯数也保住中性芯
-            sb.AppendLine($"LINK|{byCores}|{byNeutral}|{bySection}|{link.Model}");
+            string byCores = $"{link.Model}|{link.CoreCount}";
+            link.ModelChoice = "YJV-3×95+1×50";            // 复合芯就写在型号里，不用另填中性芯
+            string byPick = $"{link.Model}|{link.CoreCount}|{link.OuterDiameter:0.0}";
+            link.CoreCount = 4;                            // 3+1 是 4 芯，回到 4 芯档型号不该变
+            string byCoresBack = link.Model;
+            link.CoreCount = 5;                            // 5 芯重筛，仍取 95 那一档
+            sb.AppendLine($"LINK|{byCores}|{byPick}|{byCoresBack}|{link.Model}");
 
             // 单芯电力电缆：1 芯仍是电缆，不会再被当成 BV 电线
             link.CoreCount = 1;
@@ -134,11 +143,11 @@ public partial class App : Application
             string custom = $"{link.IsCustom}|{link.FamilyOptions.Count}|{link.CoreText}";
             link.Model = "YJV-3×120";
             link.Category = RowCategory.Cable;
-            sb.AppendLine($"CUSTOM|{custom}|{link.Model}|{link.CoreCount}|{link.SectionText}|" +
+            sb.AppendLine($"CUSTOM|{custom}|{link.Model}|{link.CoreCount}|" +
                           $"{link.OuterDiameter:F1}");
 
             link.CoreCount = 4;
-            link.SectionText = "50";                       // 复原初始工况，截图才对得上
+            link.ModelChoice = "YJV-4×50";                 // 复原初始工况，截图才对得上
 
             // ── 工程存档往返：存什么读什么，重算结果必须一致 ──
             vm.LimitPercent = 40;
@@ -167,15 +176,15 @@ public partial class App : Application
                 ],
                 "1#变电所 A 段线槽"), tempProject);
 
-            // 结构改动只动该动的：改截面不出系列，换系列不丢芯数
+            // 结构改动只动该动的：换条型号不出系列，换系列不丢芯数
             var probeRow = vm.Rows[0];
-            probeRow.SectionText = "95";
-            sb.AppendLine($"SECTION|{probeRow.Model}|{probeRow.OuterDiameter:0.0}");
+            probeRow.ModelChoice = "YJV-4×95";
+            sb.AppendLine($"MODEL|{probeRow.Model}|{probeRow.OuterDiameter:0.0}");
             probeRow.FamilyName = "VV";
-            sb.AppendLine($"FAMILY|{probeRow.Model}|{probeRow.SectionText}");
+            sb.AppendLine($"FAMILY|{probeRow.Model}");
             probeRow.FamilyName = "YJV";
             sb.AppendLine($"FAMILYBACK|{probeRow.Model}|{probeRow.CoreCount}");
-            probeRow.SectionText = "50";
+            probeRow.ModelChoice = "YJV-4×50";
             probeRow.OuterDiameter = 30.3;
 
             // 主界面截图取这份真实工况，不要拍成 20 种规格的压测图
@@ -234,19 +243,18 @@ public partial class App : Application
 
             RenderTo(window, "batch20.png");
 
-            // ── 自定义行：系列让位，型号 / 截面 / 外径都由自己填 ──
+            // ── 自定义行：系列让位，型号 / 外径都由自己填 ──
             var customShot = vm.Rows[0];
-            string keepSection = customShot.SectionText;
+            string keepModel = customShot.Model;
             customShot.Category = RowCategory.Custom;
-            customShot.SectionText = "185";
             customShot.Model = "ZR-YJV22-3×185";    // 库里没有的型号，外径只能手填
             customShot.OuterDiameter = 52.8;
             sb.AppendLine($"CUSTOMROW|{customShot.IsCustom}|{customShot.CoreText}|" +
-                          $"{customShot.FamilyOptions.Count}|{customShot.SectionText}|" +
-                          $"{customShot.Model}|{customShot.OuterDiameter:0.0}");
+                          $"{customShot.FamilyOptions.Count}|{customShot.Model}|" +
+                          $"{customShot.OuterDiameter:0.0}");
             RenderTo(window, "custom.png");
             customShot.Category = RowCategory.Cable;
-            customShot.SectionText = keepSection;
+            customShot.ModelChoice = keepModel;
 
             File.WriteAllText(log, sb.ToString().TrimEnd());
 

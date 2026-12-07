@@ -162,6 +162,7 @@ public partial class MainViewModel : ObservableObject
             LimitPercent = document.LimitPercent;
 
             Rows.Clear();
+            _removed.Clear();
             foreach (var row in document.ToItems())
                 Rows.Add(CableRowViewModel.FromItem(row, _library));
 
@@ -173,6 +174,7 @@ public partial class MainViewModel : ObservableObject
             _suspended = false;
         }
 
+        NotifyUndoState();
         Recompute();
         IsDirty = false;
         StatusText = path is null ? "已载入工程" : $"已打开 {Path.GetFileName(path)}";
@@ -186,14 +188,34 @@ public partial class MainViewModel : ObservableObject
         StatusText = $"已保存到 {Path.GetFileName(path)}";
     }
 
+    /// <summary>
+    /// 保存前把还没离开的输入格子收口（Ctrl+S 不会让格子失焦）。
+    /// 返回被修正的行数，好让界面说一句「有 3 行按上一次有效值记的」。
+    /// </summary>
+    public int CommitQuantityInputs()
+    {
+        int fixedRows = 0;
+
+        foreach (var row in Rows)
+        {
+            if (!row.HasQuantityProblem && !row.HasDiameterProblem) continue;
+            row.CommitQuantityText();
+            row.CommitDiameterText();
+            fixedRows++;
+        }
+
+        return fixedRows;
+    }
+
     /// <summary>生成计算书输入。没有有效结果时返回 null，由界面提示先补线缆。</summary>
     public CalcReportInput? BuildReport()
     {
         if (Tray is null || Result is null || Metrics is null) return null;
 
         var items = Rows
-            .Select((row, index) => row.ToItem(index))
-            .Where(i => i.OuterDiameter > 0 && i.Quantity > 0)
+            .Select((row, index) => (row, index))
+            .Where(pair => pair.row.IsCounted)
+            .Select(pair => pair.row.ToItem(pair.index))
             .ToList();
 
         return new CalcReportInput
@@ -223,22 +245,64 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var item = Rows[^1].ToItem(Rows.Count);
+        // 沿用的是「最近一条算得进去的行」，不是最后一行：把一条没填完的自定义行
+        // 当模板，新行会继承一堆空型号、空外径，加完还得手工清一遍。
+        var source = Rows.LastOrDefault(row => row.IsCounted) ?? Rows[^1];
+
+        var item = source.ToItem(Rows.Count);
         item.Quantity = 1;
+        item.SortOrder = Rows.Count;
         Rows.Add(CableRowViewModel.FromItem(item, _library));
     }
+
+    /// <summary>
+    /// 删掉的行，最近的在栈顶。✕ 是即点即删、没有确认框，所以必须留一次反悔的机会——
+    /// 手滑删掉一行、又不记得刚才填的截面，是很容易发生的。
+    /// </summary>
+    private readonly Stack<(CableItem Item, int Index)> _removed = new();
+
+    public bool CanUndoRemove => _removed.Count > 0;
+
+    public string UndoRemoveText => _removed.Count switch
+    {
+        0 => "删除一行后可以撤销（✕ 是即点即删，不留确认框）",
+        1 => $"撤销删除：{_removed.Peek().Item.Model}（原第 {_removed.Peek().Index + 1} 行）",
+        _ => $"撤销删除：最近删的是 {_removed.Peek().Item.Model}，还有 {_removed.Count - 1} 条可继续恢复"
+    };
 
     [RelayCommand]
     private void RemoveRow(CableRowViewModel? row)
     {
         if (row is null) return;
-        Rows.Remove(row);
+
+        int index = Rows.IndexOf(row);
+        if (index < 0) return;
+
+        _removed.Push((row.ToItem(index), index));
+        Rows.RemoveAt(index);
+        NotifyUndoState();
+    }
+
+    [RelayCommand]
+    private void UndoRemove()
+    {
+        if (_removed.Count == 0) return;
+
+        var (item, index) = _removed.Pop();
+        Rows.Insert(Math.Clamp(index, 0, Rows.Count), CableRowViewModel.FromItem(item, _library));
+        NotifyUndoState();
+    }
+
+    private void NotifyUndoState()
+    {
+        OnPropertyChanged(nameof(CanUndoRemove));
+        OnPropertyChanged(nameof(UndoRemoveText));
     }
 
     [RelayCommand]
     private void Clear() => ClearRows();
 
-    /// <summary>清空清单。撤销没有实现，所以界面上先问一句再调这里。</summary>
+    /// <summary>清空清单。会先问一句；清空后单行撤销的记录也一并作废，免得撤回来一半。</summary>
     public void ClearRows()
     {
         _suspended = true;
@@ -246,12 +310,14 @@ public partial class MainViewModel : ObservableObject
         {
             foreach (var row in Rows) row.Changed -= OnRowChanged;
             Rows.Clear();
+            _removed.Clear();
         }
         finally
         {
             _suspended = false;
         }
 
+        NotifyUndoState();
         Recompute();
     }
 
@@ -295,17 +361,17 @@ public partial class MainViewModel : ObservableObject
         double limit = double.IsNaN(LimitPercent) ? 0.40 : Math.Clamp(LimitPercent / 100.0, 0.01, 1.0);
 
         var items = Rows
+            .Where(row => row.IsCounted)
             .Select((row, index) => row.ToItem(index))
-            .Where(i => i.OuterDiameter > 0 && i.Quantity > 0)
             .ToList();
 
-        // 清单里有行没算进去时必须说出来：外径未知的行不进排列，图上没有、
-        // 计算书里也没有，用户很容易以为已经算过了
+        // 清单里有行没算进去时必须说出来：外径未知、数量非法或填 0 的行不进排列，
+        // 图上没有、计算书里也没有，用户很容易以为已经算过了
         int skipped = Rows.Count - items.Count;
         HasNotIncluded = skipped > 0;
         NotIncludedText = skipped <= 0
             ? string.Empty
-            : $"{skipped} 条未计入：外径未知或数量为 0，未参与排列（清单里已标红）";
+            : BuildNotIncludedText(skipped);
 
         if (!tray.IsValid)
         {
@@ -338,6 +404,24 @@ public partial class MainViewModel : ObservableObject
         RecommendText = metrics.Passed
             ? $"余量 {(limit - metrics.AreaRatio) * 100:F1} 个百分点，余高 {result.Remaining:F1} mm"
             : BuildRecommendation(tray, items, metrics);
+    }
+
+    /// <summary>
+    /// 说清是哪些行没算进去、为什么。「有 N 条没算」太笼统，用户得逐行找哪个格子是红的。
+    /// </summary>
+    private string BuildNotIncludedText(int skipped)
+    {
+        int badQuantity = Rows.Count(row => row.HasQuantityProblem);
+        int zeroQuantity = Rows.Count(row => row.QuantityExcluded);
+
+        var reasons = new List<string>();
+        if (badQuantity > 0) reasons.Add($"{badQuantity} 条数量没填对");
+        if (zeroQuantity > 0) reasons.Add($"{zeroQuantity} 条数量为 0");
+
+        int unfilled = skipped - badQuantity - zeroQuantity;
+        if (unfilled > 0) reasons.Add($"{unfilled} 条型号或外径没填完");
+
+        return $"{skipped} 条未计入：{string.Join("、", reasons)}，未参与排列（清单里已标记）";
     }
 
     private string BuildRecommendation(TrayProfile tray, IReadOnlyList<CableItem> items, FillMetrics metrics)

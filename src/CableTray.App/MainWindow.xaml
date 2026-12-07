@@ -5,6 +5,7 @@
         xmlns:vm="clr-namespace:CableTray.App.ViewModels"
         Title="{Binding WindowTitle}" Height="820" Width="1480"
         MinWidth="1360" MinHeight="640"
+        Icon="Assets/appicon.ico"
         Background="{StaticResource PageBg}"
         FontFamily="Microsoft YaHei UI"
         WindowStartupLocation="CenterScreen">
@@ -180,13 +181,19 @@
 
                             <ContentPresenter x:Name="Content" Grid.Column="0" Margin="{TemplateBinding Padding}"
                                               IsHitTestVisible="False" VerticalAlignment="Center"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"
                                               Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                                               ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}"/>
 
+                            <!-- 可编辑时这个输入框盖在文字区上，默认它会吃掉点击：格子点一下只是落个光标，
+                                 下拉不展开，看起来就是「点了没反应」。所以没拿到键盘焦点之前不让它接收鼠标，
+                                 点击照常落到下面的命中区去展开列表；要用键盘改值（Tab 进来、或选完再点一下）才让位给输入。 -->
                             <TextBox x:Name="PART_EditableTextBox" Grid.Column="0" Margin="5,0,0,0"
                                      Padding="0" BorderThickness="0" Background="Transparent"
-                                     VerticalContentAlignment="Center" Visibility="Collapsed"/>
+                                     Foreground="{TemplateBinding Foreground}"
+                                     VerticalContentAlignment="Center" Visibility="Collapsed"
+                                     IsHitTestVisible="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource TemplatedParent}}"/>
 
                             <Path x:Name="Arrow" Grid.Column="1" IsHitTestVisible="False"
                                   Data="M0,0 L4,4 L8,0" Stroke="{StaticResource TextSecondary}"
@@ -227,6 +234,10 @@
 
         <Style x:Key="CableGrid" TargetType="DataGrid">
             <Setter Property="AutoGenerateColumns" Value="False"/>
+            <!-- 只读：清单里每个格子都是自己带控件的模板列，不需要 DataGrid 的编辑事务。
+                 开着编辑态时，第一次点击会被 DataGrid 吃掉去重建模板，下拉要点两下才开；
+                 而且单元格内容在提交前不会把选中值写回 ViewModel，联动就整个失效了。 -->
+            <Setter Property="IsReadOnly" Value="True"/>
             <Setter Property="CanUserAddRows" Value="False"/>
             <Setter Property="CanUserDeleteRows" Value="False"/>
             <Setter Property="CanUserResizeRows" Value="False"/>
@@ -449,7 +460,8 @@
                     </Border.Style>
                     <StackPanel>
                         <TextBlock Text="判定" Style="{StaticResource MetricLabel}"/>
-                        <TextBlock Text="{Binding VerdictText}" FontSize="22" FontWeight="SemiBold">
+                        <TextBlock Text="{Binding VerdictText}" FontSize="22" FontWeight="SemiBold"
+                                   TextWrapping="Wrap">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Foreground" Value="{StaticResource SuccessBrush}"/>
@@ -501,14 +513,20 @@
                                 Click="OnOpenLibraryClick"
                                 ToolTip="维护型号与外径，支持 Excel 导入导出"/>
                         <Button Content="+ 添加" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
-                                Command="{Binding AddRowCommand}"/>
+                                Click="OnAddRowClick"
+                                ToolTip="在清单末尾加一行，沿用最近一条有效行的结构、数量归 1"/>
                         <Button Content="清空" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
                                 Click="OnClearRowsClick"
                                 ToolTip="清空清单（会先确认）"/>
+                        <!-- 常驻而不是按需显隐：显隐会让右边这排按钮整体左右移动，下次容易点偏 -->
+                        <Button Content="撤销删除" Style="{StaticResource GhostButton}" Margin="8,0,0,0"
+                                Command="{Binding UndoRemoveCommand}"
+                                IsEnabled="{Binding CanUndoRemove}"
+                                ToolTip="{Binding UndoRemoveText}"/>
                     </StackPanel>
                 </Grid>
 
-                <DataGrid Grid.Row="1" ItemsSource="{Binding Rows}" Style="{StaticResource CableGrid}"
+                <DataGrid x:Name="CableList" Grid.Row="1" ItemsSource="{Binding Rows}" Style="{StaticResource CableGrid}"
                           RowHeight="40">
                     <DataGrid.Columns>
                         <!-- 类别：电线 / 电缆 / 自定义。自定义行不吃系列与芯数，型号与外径自己填 -->
@@ -517,7 +535,7 @@
                                 <DataTemplate>
                                     <ComboBox ItemsSource="{x:Static vm:CableRowViewModel.CategoryOptions}"
                                               SelectedValuePath="Value"
-                                              SelectedValue="{Binding Category, Mode=TwoWay}">
+                                              SelectedValue="{Binding Category, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                                         <ComboBox.Style>
                                             <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}"/>
                                         </ComboBox.Style>
@@ -531,14 +549,14 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <!-- 系列：型号前缀。换系列后芯数与截面会收进该系列允许的范围，型号重新生成 -->
+                        <!-- 系列：型号前缀。换系列后芯数与型号会收进该系列允许的范围，候选按「系列 + 芯数」重筛 -->
                         <DataGridTemplateColumn Header="系列" Width="80">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Grid>
                                         <ComboBox ItemsSource="{Binding FamilyOptions}"
                                                   SelectedValuePath="Name"
-                                                  SelectedValue="{Binding FamilyName, Mode=TwoWay}">
+                                                  SelectedValue="{Binding FamilyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                                             <ComboBox.Style>
                                                 <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}">
                                                     <Style.Triggers>
@@ -549,6 +567,22 @@
                                                 </Style>
                                             </ComboBox.Style>
                                         </ComboBox>
+                                        <!-- 认不出系列时下拉里是空的，光看是个空框：压一层提示文字，
+                                             点击照旧穿透到下拉。它是唯一的修复入口，得让人一眼看到 -->
+                                        <TextBlock Text="选系列" IsHitTestVisible="False" FontSize="11.5"
+                                                   Margin="10,0,18,0" VerticalAlignment="Center"
+                                                   Foreground="{StaticResource TextSecondary}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding NeedsFamily}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
                                         <TextBlock Text="—">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource CellText}">
@@ -568,20 +602,28 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <!-- 芯数：电缆从系列允许的芯数里选；电线固定 1，自定义显示「—」；
+                        <!-- 芯数：电缆从系列允许的芯数里选；电线固定 1，自定义与库外型号显示「—」；
                              成对电缆这里填的是对数，ToolTip 会说清 6 对 = 6×2 -->
                         <DataGridTemplateColumn Header="芯数" Width="44">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Grid>
                                         <ComboBox ItemsSource="{Binding CoreOptions}"
-                                                  SelectedItem="{Binding CoreCount, Mode=TwoWay}"
+                                                  SelectedItem="{Binding CoreCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                   ToolTip="{Binding CoreHint}">
                                             <ComboBox.Style>
                                                 <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}">
                                                     <Style.Triggers>
+                                                        <!-- 电线固定 1 芯；库外型号还没有系列，芯数无从选起 -->
                                                         <DataTrigger Binding="{Binding IsCable}" Value="False">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsStructured}" Value="False">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                        <!-- 换系列后原芯数该系列不做、被按最接近的一档收口：标黄，ToolTip 里说清 -->
+                                                        <DataTrigger Binding="{Binding HasCoresNote}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -599,62 +641,7 @@
                                                         <DataTrigger Binding="{Binding IsCable}" Value="False">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-
-                        <!-- 截面：系列 + 芯数允许的规格给在下拉里，也可以直接打字（库外截面按国标算外径） -->
-                        <DataGridTemplateColumn Header="截面" Width="52">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <ComboBox IsEditable="True"
-                                              IsTextSearchEnabled="False"
-                                              StaysOpenOnEdit="True"
-                                              ItemsSource="{Binding SectionOptions}"
-                                              Text="{Binding SectionText, UpdateSourceTrigger=LostFocus}"
-                                              ToolTip="主芯截面 (mm²)：下拉里是该系列该芯数的标准规格，也可以直接填">
-                                        <ComboBox.Style>
-                                            <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}"/>
-                                        </ComboBox.Style>
-                                    </ComboBox>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-
-                        <!-- 中性芯：只有 3+1 / 3+2 / 4+1 的电力电缆能选；截面按主芯自动推，不让手填 -->
-                        <DataGridTemplateColumn Header="中性芯" Width="66">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <Grid>
-                                        <ComboBox ItemsSource="{Binding NeutralOptions}"
-                                                  SelectedValuePath="Cores"
-                                                  SelectedValue="{Binding NeutralCores, Mode=TwoWay}"
-                                                  ToolTip="复合芯：3×300+1×150 里的 +1×150，截面按主芯往下两档取">
-                                            <ComboBox.Style>
-                                                <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding CanPickNeutral}" Value="False">
-                                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </ComboBox.Style>
-                                        </ComboBox>
-                                        <TextBlock Text="{Binding NeutralText}">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource CellTextRight}">
-                                                    <Setter Property="FontSize" Value="11.5"/>
-                                                    <Setter Property="Margin" Value="0"/>
-                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource TextSecondary}"/>
-                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding CanPickNeutral}" Value="False">
+                                                        <DataTrigger Binding="{Binding IsStructured}" Value="False">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -666,32 +653,55 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <!-- 型号：由类别 + 系列 + 芯数 + 截面 + 中性芯生成，只读。
-                             不在库里的型号标红并在 ToolTip 里说明为什么没算进去 -->
+                        <!-- 型号：结构（芯数 / 截面 / 外径）唯一的来源，直接从电缆库里挑。
+                             候选 = 当前系列 + 当前总芯数在库里的全部型号，复合芯（3×185+2×95）也在里面 -->
                         <DataGridTemplateColumn Header="型号" Width="*">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <Grid>
+                                        <!-- 存档里的库外型号（认不出系列、或库里已停用）：照原文显示，
+                                             选一次系列就会换成库里的型号。真算不出来的标红，能用的标黄 -->
                                         <TextBlock Text="{Binding Model}">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource CellText}">
-                                                    <Setter Property="ToolTip" Value="{Binding Model}"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+                                                    <Setter Property="ToolTip" Value="{Binding SpecIssueText}"/>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsCustom}" Value="True">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                         </DataTrigger>
-                                                        <DataTrigger Binding="{Binding HasError}" Value="True">
+                                                        <DataTrigger Binding="{Binding IsStructured}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding HasSpecProblem}" Value="True">
                                                             <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-                                                            <Setter Property="ToolTip" Value="{Binding IssueText}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
 
-                                        <!-- 自定义行：型号自己填，填完能认出结构就顺带算外径 -->
+                                        <ComboBox ItemsSource="{Binding ModelOptions}"
+                                                  SelectedItem="{Binding ModelChoice, Mode=TwoWay}"
+                                                  SelectionChanged="OnModelSelectionChanged"
+                                                  ToolTip="{Binding ModelHint}">
+                                            <ComboBox.Style>
+                                                <Style TargetType="ComboBox" BasedOn="{StaticResource CellCombo}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Setter Property="FontSize" Value="12"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsStructured}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </ComboBox.Style>
+                                        </ComboBox>
+
+                                        <!-- 自定义行：型号自己填，填完能认出结构就顺带算外径。
+                                             切过来时沿用原来的型号与外径，不需要从空白开始敲。 -->
                                         <TextBox Text="{Binding Model, UpdateSourceTrigger=LostFocus}"
-                                                 ToolTip="型号：库里没有的规格在这里填，如 ZR-YJV22-3×185">
+                                                 ToolTip="型号：切到自定义会沿用当前型号，直接改前缀或结构即可，如 ZR-YJV22-3×185">
                                             <TextBox.Style>
                                                 <Style TargetType="TextBox" BasedOn="{StaticResource CellEditBox}">
                                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -721,17 +731,20 @@
                                                         <DataTrigger Binding="{Binding IsCustom}" Value="True">
                                                             <Setter Property="Visibility" Value="Collapsed"/>
                                                         </DataTrigger>
-                                                        <DataTrigger Binding="{Binding HasError}" Value="True">
+                                                        <DataTrigger Binding="{Binding HasSpecProblem}" Value="True">
                                                             <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-                                                            <Setter Property="ToolTip" Value="{Binding IssueText}"/>
+                                                            <Setter Property="ToolTip" Value="{Binding SpecIssueText}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </TextBlock.Style>
                                         </TextBlock>
 
-                                        <TextBox Text="{Binding OuterDiameter, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0.#}}"
-                                                 ToolTip="外径 (mm)：自定义行按国标算不出时在这里填">
+                                        <!-- 绑 DiameterText 而不是 OuterDiameter：手打「abc」时能当场标红说明，
+                                             而不是框里留着 abc、行里还算旧 φ -->
+                                        <TextBox Text="{Binding DiameterText, UpdateSourceTrigger=PropertyChanged}"
+                                                 LostFocus="OnDiameterCellLostFocus"
+                                                 ToolTip="{Binding DiameterHint}">
                                             <TextBox.Style>
                                                 <Style TargetType="TextBox" BasedOn="{StaticResource CellEditBox}">
                                                     <Setter Property="FontSize" Value="12"/>
@@ -742,6 +755,9 @@
                                                         <DataTrigger Binding="{Binding IsCustom}" Value="True">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
+                                                        <DataTrigger Binding="{Binding HasDiameterProblem}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </TextBox.Style>
@@ -751,23 +767,37 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <DataGridTextColumn Header="数量" Width="40" HeaderStyle="{StaticResource HeaderRight}"
-                                            Binding="{Binding Quantity, UpdateSourceTrigger=LostFocus, StringFormat={}{0:0}}">
-                            <DataGridTextColumn.ElementStyle>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource CellTextRight}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasError}" Value="True">
-                                            <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </DataGridTextColumn.ElementStyle>
-                            <DataGridTextColumn.EditingElementStyle>
-                                <Style TargetType="TextBox" BasedOn="{StaticResource CellEditBox}">
-                                    <Setter Property="TextAlignment" Value="Right"/>
-                                </Style>
-                            </DataGridTextColumn.EditingElementStyle>
-                        </DataGridTextColumn>
+                        <!-- 数量：表格设了 IsReadOnly，所有输入都靠单元格里的真实控件，
+                             DataGrid 不再插进编辑事务里抢第一次点击 -->
+                        <DataGridTemplateColumn Header="数量" Width="40" HeaderStyle="{StaticResource HeaderRight}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <!-- 绑 QuantityText 而不是 Quantity：非法输入能留在框里并标红说明，
+                                         而不是被 WPF 悄悄退回旧值。PropertyChanged 让输入当下就有反馈。 -->
+                                    <TextBox Text="{Binding QuantityText, UpdateSourceTrigger=PropertyChanged}"
+                                             LostFocus="OnQuantityCellLostFocus">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource CellEditBox}">
+                                                <Setter Property="FontSize" Value="12"/>
+                                                <Setter Property="Padding" Value="5,3"/>
+                                                <Setter Property="TextAlignment" Value="Right"/>
+                                                <Setter Property="ToolTip" Value="{Binding QuantityHint}"/>
+                                                <Style.Triggers>
+                                                    <!-- 填了 0：合法但不计入，黄色 -->
+                                                    <DataTrigger Binding="{Binding QuantityExcluded}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+                                                    </DataTrigger>
+                                                    <!-- 填错：红色 + 具体原因 -->
+                                                    <DataTrigger Binding="{Binding HasQuantityProblem}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
+                                    </TextBox>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
 
                         <DataGridTemplateColumn Width="20" CanUserSort="False">
                             <DataGridTemplateColumn.CellTemplate>
@@ -790,7 +820,7 @@
                            Visibility="{Binding HasNotIncluded, Converter={StaticResource BoolToVis}}"/>
 
                 <TextBlock Grid.Row="3" Style="{StaticResource Hint}" Margin="0,10,0,0"
-                           Text="按电缆结构录入：选系列 → 定芯数 × 截面 → 需要复合芯再选中性芯（如 3×300+1×150），型号与外径自动生成。库外的型号（ZR-YJV22 之类）把类别改成「自定义」，型号与外径自己填。"/>
+                           Text="按结构录入：选类别 → 系列 → 芯数，型号从电缆库里挑一条即可——截面、外径、满槽率都跟着型号走，等芯与复合芯的差别就写在型号里（YJV-3×185 与 YJV-3×185+2×95）。换系列后原芯数该系列不做，会按最接近的一档收口并标黄，换回原系列自动还原。库外的型号（ZR-YJV22 之类）把类别改成「自定义」，型号与外径自己填。"/>
             </Grid>
         </Border>
 

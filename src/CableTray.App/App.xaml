@@ -15,6 +15,8 @@
         <SolidColorBrush x:Key="SuccessSoft" Color="#E7F5ED"/>
         <SolidColorBrush x:Key="DangerBrush" Color="#C02A2A"/>
         <SolidColorBrush x:Key="DangerSoft" Color="#FBEBEB"/>
+        <!-- 警示：值被系统收口过、或不是标准规格，但还能算 -->
+        <SolidColorBrush x:Key="WarningBrush" Color="#A9670A"/>
         <SolidColorBrush x:Key="FieldBg" Color="#FBFCFD"/>
 
         <!-- 卡片 -->
