@@ -1,4 +1,4 @@
-临时目录：C:\Users\ZhouSai\AppData\Local\Temp\cabletray-accept-26f5e5a3
+临时目录：C:\Users\ZhouSai\AppData\Local\Temp\cabletray-accept-f079c6c2
 
 ── 1. 首次启动：建库与种子 ──────────────────────────────────────────
   OK   建库前文件不存在（模拟全新安装）
@@ -147,4 +147,4 @@
 
 ══════════════════════════════════════════════════════════
 验收通过：123 项断言全部成立
-产物目录：C:\Users\ZhouSai\AppData\Local\Temp\cabletray-accept-26f5e5a3
+产物目录：C:\Users\ZhouSai\AppData\Local\Temp\cabletray-accept-f079c6c2

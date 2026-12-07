@@ -29,6 +29,10 @@ smoke.txt
 src/CableTray.App/bin/
 src/CableTray.App/obj/
 
+# ── 工具脚手架的临时输出 ─────────────────────────────────
+tools/Preview/out/
+*.ctproj
+
 # ── 系统文件 ─────────────────────────────────────────────
 .DS_Store
 Thumbs.db
